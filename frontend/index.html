@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LLM Chat</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300&family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:         #0d0d0d;
+      --surface:    #161616;
+      --surface-2:  #1e1e1e;
+      --border:     #2a2a2a;
+      --accent:     #c8f060;
+      --accent-dim: #8aab2c;
+      --text:       #e8e8e8;
+      --text-muted: #666;
+      --user-bg:    #1a2010;
+      --user-border:#3a5020;
+      --ai-bg:      #111411;
+      --error:      #ff5555;
+      --radius:     12px;
+      --font-sans:  'DM Sans', sans-serif;
+      --font-serif: 'Instrument Serif', serif;
+      --font-mono:  'DM Mono', monospace;
+    }
+
+    html, body, #root { height: 100%; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ── Layout ─────────────────────────────────── */
+    .app { display: flex; height: 100vh; overflow: hidden; }
+
+    /* ── Sidebar ─────────────────────────────────── */
+    .sidebar {
+      width: 260px;
+      min-width: 260px;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .sidebar-header {
+      padding: 20px 16px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .logo {
+      font-family: var(--font-serif);
+      font-size: 22px;
+      color: var(--accent);
+      font-style: italic;
+      letter-spacing: -0.3px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .logo-dot {
+      width: 7px; height: 7px;
+      background: var(--accent);
+      border-radius: 50%;
+      animation: pulse 2.5s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0.3; }
+    }
+
+    .new-chat-btn {
+      margin-top: 12px;
+      width: 100%;
+      padding: 9px 14px;
+      background: var(--accent);
+      color: #0d0d0d;
+      border: none;
+      border-radius: 8px;
+      font-family: var(--font-sans);
+      font-weight: 500;
+      font-size: 13px;
+      cursor: pointer;
+      display: flex; align-items: center; gap: 6px;
+      transition: background 0.15s, transform 0.1s;
+    }
+    .new-chat-btn:hover { background: #d8ff70; }
+    .new-chat-btn:active { transform: scale(0.98); }
+
+    .sessions-label {
+      padding: 14px 16px 6px;
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 1.2px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    .sessions-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 8px 8px;
+    }
+
+    .sessions-list::-webkit-scrollbar { width: 4px; }
+    .sessions-list::-webkit-scrollbar-track { background: transparent; }
+    .sessions-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+    .session-item {
+      padding: 10px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      transition: background 0.12s;
+      position: relative;
+    }
+    .session-item:hover { background: var(--surface-2); }
+    .session-item.active {
+      background: var(--user-bg);
+      border: 1px solid var(--user-border);
+    }
+
+    .session-item-text { flex: 1; min-width: 0; }
+
+    .session-title {
+      font-size: 13px;
+      font-weight: 400;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1.4;
+    }
+
+    .session-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      margin-top: 2px;
+    }
+
+    .session-delete {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      cursor: pointer;
+      padding: 2px;
+      border-radius: 4px;
+      opacity: 0;
+      transition: opacity 0.15s, color 0.15s;
+      font-size: 14px;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+    .session-item:hover .session-delete { opacity: 1; }
+    .session-delete:hover { color: var(--error); }
+
+    /* ── Main area ─────────────────────────────────── */
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .topbar {
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: var(--surface);
+    }
+
+    .topbar-title {
+      font-size: 14px;
+      font-weight: 400;
+      color: var(--text-muted);
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .model-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 3px 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      color: var(--accent-dim);
+      white-space: nowrap;
+    }
+
+    /* ── Messages ─────────────────────────────────── */
+    .messages-area {
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .messages-area::-webkit-scrollbar { width: 5px; }
+    .messages-area::-webkit-scrollbar-track { background: transparent; }
+    .messages-area::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+    /* Empty state */
+    .empty-state {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      color: var(--text-muted);
+      text-align: center;
+    }
+
+    .empty-icon {
+      font-size: 48px;
+      opacity: 0.3;
+      font-family: var(--font-serif);
+      font-style: italic;
+      color: var(--accent);
+    }
+
+    .empty-title {
+      font-family: var(--font-serif);
+      font-style: italic;
+      font-size: 22px;
+      color: var(--text);
+      opacity: 0.7;
+    }
+
+    .empty-sub {
+      font-size: 13px;
+      max-width: 300px;
+    }
+
+    .suggestion-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      margin-top: 8px;
+    }
+
+    .chip {
+      padding: 7px 14px;
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      font-size: 13px;
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: all 0.15s;
+      background: var(--surface);
+    }
+    .chip:hover {
+      border-color: var(--accent-dim);
+      color: var(--accent);
+      background: var(--user-bg);
+    }
+
+    /* Message rows */
+    .msg-row {
+      display: flex;
+      flex-direction: column;
+      padding: 16px 0;
+      animation: fadeUp 0.25s ease both;
+    }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(6px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    .msg-row + .msg-row { border-top: 1px solid var(--border); }
+
+    .msg-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .msg-avatar {
+      width: 24px; height: 24px;
+      border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 12px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    .msg-avatar.user {
+      background: var(--accent);
+      color: #0d0d0d;
+    }
+
+    .msg-avatar.assistant {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--accent);
+    }
+
+    .msg-role {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    .msg-content {
+      padding-left: 32px;
+      font-size: 15px;
+      line-height: 1.75;
+      color: var(--text);
+    }
+
+    /* Markdown rendered content */
+    .msg-content p { margin-bottom: 0.75em; }
+    .msg-content p:last-child { margin-bottom: 0; }
+    .msg-content code {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: var(--accent);
+    }
+    .msg-content pre {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      overflow-x: auto;
+      margin: 10px 0;
+    }
+    .msg-content pre code {
+      background: none;
+      border: none;
+      padding: 0;
+      color: var(--text);
+    }
+    .msg-content ul, .msg-content ol {
+      padding-left: 1.5em;
+      margin-bottom: 0.75em;
+    }
+    .msg-content li { margin-bottom: 4px; }
+    .msg-content strong { color: #fff; }
+    .msg-content h1, .msg-content h2, .msg-content h3 {
+      font-family: var(--font-serif);
+      font-style: italic;
+      color: #fff;
+      margin: 1em 0 0.4em;
+    }
+    .msg-content blockquote {
+      border-left: 3px solid var(--accent-dim);
+      padding-left: 14px;
+      color: var(--text-muted);
+      margin: 8px 0;
+    }
+    .msg-content a { color: var(--accent); }
+
+    /* Cursor blink during streaming */
+    .cursor {
+      display: inline-block;
+      width: 2px; height: 16px;
+      background: var(--accent);
+      margin-left: 2px;
+      vertical-align: text-bottom;
+      animation: blink 0.7s step-end infinite;
+    }
+    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+
+    /* ── Input bar ─────────────────────────────────── */
+    .input-area {
+      padding: 16px 24px 20px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .input-wrapper {
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 12px;
+      transition: border-color 0.15s;
+    }
+    .input-wrapper:focus-within { border-color: var(--accent-dim); }
+
+    .input-box {
+      flex: 1;
+      background: none;
+      border: none;
+      outline: none;
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.5;
+      resize: none;
+      max-height: 180px;
+      min-height: 24px;
+      overflow-y: auto;
+    }
+
+    .input-box::placeholder { color: var(--text-muted); }
+
+    .send-btn {
+      width: 34px; height: 34px;
+      border-radius: 8px;
+      background: var(--accent);
+      border: none;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+      transition: background 0.15s, transform 0.1s;
+      color: #0d0d0d;
+    }
+    .send-btn:hover:not(:disabled) { background: #d8ff70; }
+    .send-btn:active:not(:disabled) { transform: scale(0.95); }
+    .send-btn:disabled { background: var(--surface); color: var(--text-muted); cursor: not-allowed; }
+
+    .stop-btn {
+      background: var(--error) !important;
+      color: white !important;
+    }
+
+    .input-hint {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 8px;
+      text-align: center;
+      font-family: var(--font-mono);
+    }
+
+    /* ── Scrollbar global ─────────────────────────── */
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+
+const API = 'http://localhost:8000';
+
+// ── Markdown renderer ──────────────────────────────────────────────────────
+function Markdown({ content, streaming }) {
+  const html = React.useMemo(() => {
+    if (!content) return '';
+    return marked.parse(content, { breaks: true, gfm: true });
+  }, [content]);
+
+  return (
+    <div className="msg-content">
+      <span dangerouslySetInnerHTML={{ __html: html }} />
+      {streaming && <span className="cursor" />}
+    </div>
+  );
+}
+
+// ── Session sidebar item ───────────────────────────────────────────────────
+function SessionItem({ session, active, onClick, onDelete }) {
+  const date = new Date(session.updated_at);
+  const label = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+  return (
+    <div className={`session-item ${active ? 'active' : ''}`} onClick={onClick}>
+      <div className="session-item-text">
+        <div className="session-title">{session.title || 'Untitled chat'}</div>
+        <div className="session-meta">{label} · {session.message_count} msgs</div>
+      </div>
+      <button
+        className="session-delete"
+        title="Delete"
+        onClick={e => { e.stopPropagation(); onDelete(session.id); }}
+      >✕</button>
+    </div>
+  );
+}
+
+// ── Message row ────────────────────────────────────────────────────────────
+function MessageRow({ msg, streaming }) {
+  const isUser = msg.role === 'user';
+  return (
+    <div className="msg-row">
+      <div className="msg-header">
+        <div className={`msg-avatar ${msg.role}`}>
+          {isUser ? 'U' : '✦'}
+        </div>
+        <span className="msg-role">{isUser ? 'you' : 'assistant'}</span>
+      </div>
+      {isUser
+        ? <div className="msg-content" style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</div>
+        : <Markdown content={msg.content} streaming={streaming} />
+      }
+    </div>
+  );
+}
+
+// ── Main App ───────────────────────────────────────────────────────────────
+function App() {
+  const [sessions, setSessions]       = useState([]);
+  const [activeId, setActiveId]       = useState(null);
+  const [messages, setMessages]       = useState([]);
+  const [input, setInput]             = useState('');
+  const [streaming, setStreaming]     = useState(false);
+  const [topTitle, setTopTitle]       = useState('New conversation');
+
+  const messagesEndRef = useRef(null);
+  const textareaRef    = useRef(null);
+  const abortRef       = useRef(null);   // AbortController for cancellation
+
+  // ── Scroll to bottom ─────────────────────────────
+  const scrollBottom = useCallback(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, []);
+
+  useEffect(scrollBottom, [messages, scrollBottom]);
+
+  // ── Load session list ─────────────────────────────
+  const loadSessions = useCallback(async () => {
+    try {
+      const res = await fetch(`${API}/sessions`);
+      setSessions(await res.json());
+    } catch { /* offline — ignore */ }
+  }, []);
+
+  useEffect(() => { loadSessions(); }, [loadSessions]);
+
+  // ── Load a session's messages ─────────────────────
+  const openSession = useCallback(async (id) => {
+    if (streaming) return;
+    try {
+      const res  = await fetch(`${API}/sessions/${id}`);
+      const data = await res.json();
+      setActiveId(id);
+      setMessages(data.messages);
+      setTopTitle(data.title || 'Untitled chat');
+    } catch (e) {
+      console.error(e);
+    }
+  }, [streaming]);
+
+  // ── New chat ──────────────────────────────────────
+  const newChat = () => {
+    if (streaming) return;
+    setActiveId(null);
+    setMessages([]);
+    setTopTitle('New conversation');
+  };
+
+  // ── Delete session ─────────────────────────────────
+  const deleteSession = async (id) => {
+    await fetch(`${API}/sessions/${id}`, { method: 'DELETE' });
+    if (id === activeId) newChat();
+    loadSessions();
+  };
+
+  // ── Stop streaming ────────────────────────────────
+  const stopStreaming = () => {
+    abortRef.current?.abort();
+    setStreaming(false);
+  };
+
+  // ── Send message ──────────────────────────────────
+  const sendMessage = async () => {
+    const text = input.trim();
+    if (!text || streaming) return;
+
+    // Optimistic user message
+    const userMsg = { role: 'user', content: text, id: Date.now() };
+    setMessages(prev => [...prev, userMsg]);
+    setInput('');
+    textareaRef.current.style.height = 'auto';
+
+    // Placeholder for assistant reply
+    const assistantId = Date.now() + 1;
+    setMessages(prev => [...prev, { role: 'assistant', content: '', id: assistantId }]);
+    setStreaming(true);
+
+    const controller = new AbortController();
+    abortRef.current  = controller;
+
+    try {
+      const res = await fetch(`${API}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: activeId, message: text }),
+        signal: controller.signal,
+      });
+
+      const reader  = res.body.getReader();
+      const decoder = new TextDecoder();
+      let   buffer  = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+
+        // Process complete SSE lines
+        const lines = buffer.split('\n');
+        buffer = lines.pop();          // keep incomplete last line
+
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          const evt = JSON.parse(line.slice(6));
+
+          if (evt.type === 'session') {
+            setActiveId(evt.session_id);
+          } else if (evt.type === 'token') {
+            setMessages(prev => prev.map(m =>
+              m.id === assistantId ? { ...m, content: m.content + evt.content } : m
+            ));
+          } else if (evt.type === 'done') {
+            setStreaming(false);
+            loadSessions();
+            // Refresh title
+            const sid = activeId;
+            if (sid) {
+              fetch(`${API}/sessions/${sid}`)
+                .then(r => r.json())
+                .then(d => setTopTitle(d.title || 'Chat'));
+            }
+          } else if (evt.type === 'error') {
+            setMessages(prev => prev.map(m =>
+              m.id === assistantId
+                ? { ...m, content: `⚠ Error: ${evt.message}` }
+                : m
+            ));
+            setStreaming(false);
+          }
+        }
+      }
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        setMessages(prev => prev.map(m =>
+          m.id === assistantId
+            ? { ...m, content: '⚠ Connection error. Is the server running?' }
+            : m
+        ));
+      }
+      setStreaming(false);
+    }
+  };
+
+  // ── Keyboard: Enter to send (Shift+Enter = newline) ──────────────────────
+  const handleKeyDown = e => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  };
+
+  // ── Auto-resize textarea ─────────────────────────────────────────────────
+  const handleInput = e => {
+    setInput(e.target.value);
+    e.target.style.height = 'auto';
+    e.target.style.height = Math.min(e.target.scrollHeight, 180) + 'px';
+  };
+
+  // ── Suggestion chips ─────────────────────────────────────────────────────
+  const SUGGESTIONS = [
+    'Explain how async/await works in Python',
+    'Write a haiku about software engineering',
+    'What is the CAP theorem?',
+    'Help me debug a React useEffect issue',
+  ];
+
+  return (
+    <div className="app">
+      {/* Sidebar */}
+      <aside className="sidebar">
+        <div className="sidebar-header">
+          <div className="logo">
+            <span className="logo-dot" />
+            Synapse
+          </div>
+          <button className="new-chat-btn" onClick={newChat}>
+            <span>＋</span> New chat
+          </button>
+        </div>
+
+        {sessions.length > 0 && (
+          <div className="sessions-label">Recent</div>
+        )}
+
+        <div className="sessions-list">
+          {sessions.map(s => (
+            <SessionItem
+              key={s.id}
+              session={s}
+              active={s.id === activeId}
+              onClick={() => openSession(s.id)}
+              onDelete={deleteSession}
+            />
+          ))}
+        </div>
+      </aside>
+
+      {/* Main */}
+      <main className="main">
+        {/* Topbar */}
+        <div className="topbar">
+          <div className="topbar-title">{topTitle}</div>
+          <div className="model-badge">claude-sonnet-4</div>
+        </div>
+
+        {/* Messages */}
+        <div className="messages-area">
+          {messages.length === 0 ? (
+            <div className="empty-state">
+              <div className="empty-icon">✦</div>
+              <div className="empty-title">What's on your mind?</div>
+              <div className="empty-sub">Start a conversation. Your history is saved automatically.</div>
+              <div className="suggestion-chips">
+                {SUGGESTIONS.map(s => (
+                  <div key={s} className="chip" onClick={() => { setInput(s); textareaRef.current?.focus(); }}>
+                    {s}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            messages.map((msg, i) => (
+              <MessageRow
+                key={msg.id ?? i}
+                msg={msg}
+                streaming={streaming && i === messages.length - 1 && msg.role === 'assistant'}
+              />
+            ))
+          )}
+          <div ref={messagesEndRef} />
+        </div>
+
+        {/* Input */}
+        <div className="input-area">
+          <div className="input-wrapper">
+            <textarea
+              ref={textareaRef}
+              className="input-box"
+              placeholder="Message Synapse…"
+              rows={1}
+              value={input}
+              onChange={handleInput}
+              onKeyDown={handleKeyDown}
+              disabled={streaming}
+            />
+            {streaming ? (
+              <button className="send-btn stop-btn" onClick={stopStreaming} title="Stop">
+                ■
+              </button>
+            ) : (
+              <button
+                className="send-btn"
+                onClick={sendMessage}
+                disabled={!input.trim()}
+                title="Send (Enter)"
+              >
+                ▲
+              </button>
+            )}
+          </div>
+          <div className="input-hint">Enter to send · Shift+Enter for newline · Markdown supported</div>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
