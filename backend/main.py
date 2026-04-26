@@ -20,11 +20,21 @@ import uuid
 from typing import AsyncGenerator
 
 import anthropic
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session as DBSession
+
+try:
+    import openai
+except ImportError:
+    openai = None
+
+try:
+    import requests
+except ImportError:
+    requests = None
 
 from database import get_db, init_db
 from models import Message, Session
@@ -44,11 +54,11 @@ app.add_middleware(
     allow_origins=["*"],         # Tighten in production
     allow_credentials=True,
     allow_methods=["*"],
-    allow_headers=["*"],
+    allow_headers=["*", "X-API-Key", "X-Provider"],
 )
 
-# Anthropic client — reads ANTHROPIC_API_KEY from environment automatically
-anthropic_client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY", ""))
+# Anthropic client — will be created dynamically with user API keys
+# anthropic_client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY", ""))
 
 SYSTEM_PROMPT = (
     "You are a helpful, knowledgeable, and friendly AI assistant. "
@@ -68,6 +78,7 @@ async def startup_event():
 class ChatRequest(BaseModel):
     session_id: str | None = None   # omit to start a new session
     message: str
+    provider: str = "openrouter"    # default to openrouter
 
 
 class SessionOut(BaseModel):
@@ -118,16 +129,26 @@ def sse(payload: dict) -> str:
     summary="Send a message and stream the LLM reply token-by-token",
     responses={200: {"content": {"text/event-stream": {}}}},
 )
-async def chat(request: ChatRequest, db: DBSession = Depends(get_db)):
+async def chat(request: ChatRequest, req: Request, db: DBSession = Depends(get_db)):
     """
     Main streaming endpoint.
 
     Flow:
     1. Resolve or create the chat session in SQLite.
     2. Persist the user's message.
-    3. Fetch the full conversation history and feed it to Claude.
+    3. Fetch the full conversation history and feed it to the selected LLM provider.
     4. Stream tokens back via SSE, then persist the completed assistant reply.
     """
+
+    # Get API key and provider from headers
+    api_key = req.headers.get("X-API-Key")
+    provider = req.headers.get("X-Provider") or request.provider
+
+    if not api_key:
+        raise HTTPException(status_code=400, detail="X-API-Key header is required")
+
+    if provider not in ["openai", "openrouter", "anthropic"]:
+        raise HTTPException(status_code=400, detail="Invalid provider. Must be one of: openai, openrouter, anthropic")
 
     # --- 1. Resolve session ---------------------------------------------------
     if request.session_id:
@@ -167,7 +188,7 @@ async def chat(request: ChatRequest, db: DBSession = Depends(get_db)):
     )
     messages_payload = [{"role": m.role, "content": m.content} for m in history]
 
-    # --- 4. Stream from Anthropic ---------------------------------------------
+    # --- 4. Stream from selected provider -----------------------------------
     async def event_generator() -> AsyncGenerator[str, None]:
         full_response = ""
 
@@ -175,17 +196,76 @@ async def chat(request: ChatRequest, db: DBSession = Depends(get_db)):
         yield sse({"type": "session", "session_id": session_id})
 
         try:
-            with anthropic_client.messages.stream(
-                model="claude-sonnet-4-20250514",
-                max_tokens=2048,
-                system=SYSTEM_PROMPT,
-                messages=messages_payload,
-            ) as stream:
-                for token in stream.text_stream:
-                    full_response += token
-                    yield sse({"type": "token", "content": token})
+            if provider == "anthropic":
+                # Use Anthropic client
+                client = anthropic.Anthropic(api_key=api_key)
+                with client.messages.stream(
+                    model="claude-3-5-sonnet-20241022",
+                    max_tokens=2048,
+                    system=SYSTEM_PROMPT,
+                    messages=messages_payload,
+                ) as stream:
+                    for token in stream.text_stream:
+                        full_response += token
+                        yield sse({"type": "token", "content": token})
 
-        except anthropic.APIError as exc:
+            elif provider == "openai":
+                if not openai:
+                    raise HTTPException(status_code=500, detail="OpenAI library not installed")
+                client = openai.OpenAI(api_key=api_key)
+                stream = client.chat.completions.create(
+                    model="gpt-4",
+                    messages=[{"role": "system", "content": SYSTEM_PROMPT}] + messages_payload,
+                    max_tokens=2048,
+                    stream=True,
+                )
+                for chunk in stream:
+                    if chunk.choices[0].delta.content:
+                        token = chunk.choices[0].delta.content
+                        full_response += token
+                        yield sse({"type": "token", "content": token})
+
+            elif provider == "openrouter":
+                if not requests:
+                    raise HTTPException(status_code=500, detail="requests library not installed")
+
+                # Convert messages to OpenRouter format
+                or_messages = [{"role": "system", "content": SYSTEM_PROMPT}] + messages_payload
+
+                response = requests.post(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": "anthropic/claude-3.5-sonnet",
+                        "messages": or_messages,
+                        "max_tokens": 2048,
+                        "stream": True,
+                    },
+                    stream=True,
+                )
+
+                if response.status_code != 200:
+                    raise HTTPException(status_code=response.status_code, detail="OpenRouter API error")
+
+                for line in response.iter_lines():
+                    if line:
+                        line = line.decode('utf-8')
+                        if line.startswith('data: '):
+                            if line == 'data: [DONE]':
+                                break
+                            try:
+                                data = json.loads(line[6:])
+                                if 'choices' in data and data['choices'][0]['delta'].get('content'):
+                                    token = data['choices'][0]['delta']['content']
+                                    full_response += token
+                                    yield sse({"type": "token", "content": token})
+                            except json.JSONDecodeError:
+                                continue
+
+        except Exception as exc:
             yield sse({"type": "error", "message": str(exc)})
             return
 

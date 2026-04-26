@@ -8,6 +8,9 @@ A Next.js-based chat interface for AI conversations, recreated from the original
 - Session management (create, load, delete chats)
 - Markdown rendering for assistant messages
 - Dark theme with custom styling
+- **Multi-provider support**: OpenAI, OpenRouter, and Anthropic
+- **API key management**: Secure local storage of API keys
+- **Provider switching**: Easy switching between AI providers
 - Responsive design
 
 ## Getting Started
@@ -31,6 +34,25 @@ npm run dev
 
 3. Open [http://localhost:3000](http://localhost:3000) in your browser.
 
+## Configuration
+
+### API Keys Setup
+
+1. Click the ⚙ settings button in the top-right corner
+2. Select your preferred AI provider (OpenRouter is set as default)
+3. Enter your API keys for the providers you want to use:
+   - **OpenAI**: `sk-...`
+   - **OpenRouter**: `sk-or-v1-...`
+   - **Anthropic**: `sk-ant-...`
+
+### Supported Providers
+
+- **OpenRouter** (Default): Access to multiple models including Claude, GPT-4, and more
+- **OpenAI**: Direct access to OpenAI models
+- **Anthropic**: Direct access to Claude models
+
+API keys are stored locally in your browser and never sent to our servers.
+
 ## API Integration
 
 The frontend expects a backend API at `http://localhost:8000` with the following endpoints:
@@ -38,6 +60,8 @@ The frontend expects a backend API at `http://localhost:8000` with the following
 - `GET /sessions` - List all chat sessions
 - `GET /sessions/:id` - Get messages for a specific session
 - `POST /chat` - Send a message (with streaming response)
+  - Headers: `X-API-Key`, `X-Provider`
+  - Body: `{ session_id, message, provider }`
 - `DELETE /sessions/:id` - Delete a session
 
 ## Tech Stack

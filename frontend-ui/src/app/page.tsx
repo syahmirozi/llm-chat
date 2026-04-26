@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { SessionItem } from '../components/SessionItem';
 import { MessageRow } from '../components/MessageRow';
+import { Settings, Provider } from '../components/Settings';
 
 const API = 'http://localhost:8000';
 
@@ -34,6 +35,15 @@ export default function Home() {
   const [streaming, setStreaming] = useState(false);
   const [topTitle, setTopTitle] = useState('New conversation');
 
+  // Settings state
+  const [currentProvider, setCurrentProvider] = useState<Provider>('openrouter');
+  const [apiKeys, setApiKeys] = useState<Record<Provider, string>>({
+    openai: '',
+    openrouter: '',
+    anthropic: '',
+  });
+  const [showSettings, setShowSettings] = useState(false);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -44,6 +54,31 @@ export default function Home() {
   }, []);
 
   useEffect(scrollBottom, [messages, scrollBottom]);
+
+  // ── Load settings from localStorage ─────────────────
+  useEffect(() => {
+    const savedProvider = localStorage.getItem('chat-provider') as Provider;
+    const savedApiKeys = localStorage.getItem('chat-api-keys');
+
+    if (savedProvider && ['openai', 'openrouter', 'anthropic'].includes(savedProvider)) {
+      setCurrentProvider(savedProvider);
+    }
+
+    if (savedApiKeys) {
+      try {
+        const parsed = JSON.parse(savedApiKeys);
+        setApiKeys(prev => ({ ...prev, ...parsed }));
+      } catch (e) {
+        console.error('Failed to parse saved API keys:', e);
+      }
+    }
+  }, []);
+
+  // ── Save settings to localStorage ──────────────────
+  const saveSettings = useCallback((provider: Provider, keys: Record<Provider, string>) => {
+    localStorage.setItem('chat-provider', provider);
+    localStorage.setItem('chat-api-keys', JSON.stringify(keys));
+  }, []);
 
   // ── Load session list ─────────────────────────────
   const loadSessions = useCallback(async () => {
@@ -99,6 +134,14 @@ export default function Home() {
     const text = input.trim();
     if (!text || streaming) return;
 
+    // Check if API key is available
+    const apiKey = apiKeys[currentProvider];
+    if (!apiKey) {
+      alert(`Please set your ${currentProvider} API key in settings.`);
+      setShowSettings(true);
+      return;
+    }
+
     // Optimistic user message
     const userMsg: Message = { role: 'user', content: text, id: Date.now() };
     setMessages((prev) => [...prev, userMsg]);
@@ -116,8 +159,16 @@ export default function Home() {
     try {
       const res = await fetch(`${API}/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session_id: activeId, message: text }),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-API-Key': apiKey,
+          'X-Provider': currentProvider,
+        },
+        body: JSON.stringify({
+          session_id: activeId,
+          message: text,
+          provider: currentProvider,
+        }),
         signal: controller.signal,
       });
 
@@ -198,6 +249,23 @@ export default function Home() {
     e.target.style.height = Math.min(e.target.scrollHeight, 180) + 'px';
   };
 
+  // ── Settings handlers ───────────────────────────────────────────────────
+  const handleProviderChange = (provider: Provider) => {
+    setCurrentProvider(provider);
+    saveSettings(provider, apiKeys);
+  };
+
+  const handleApiKeyChange = (provider: Provider, key: string) => {
+    const newKeys = { ...apiKeys, [provider]: key };
+    setApiKeys(newKeys);
+    saveSettings(currentProvider, newKeys);
+  };
+
+  const getProviderDisplayName = () => {
+    const names = { openai: 'OpenAI', openrouter: 'OpenRouter', anthropic: 'Anthropic' };
+    return names[currentProvider];
+  };
+
   return (
     <div className="app">
       {/* Sidebar */}
@@ -234,7 +302,16 @@ export default function Home() {
         {/* Topbar */}
         <div className="topbar">
           <div className="topbar-title">{topTitle}</div>
-          <div className="model-badge">claude-sonnet-4</div>
+          <div className="topbar-actions">
+            <div className="model-badge">{getProviderDisplayName()}</div>
+            <button
+              className="settings-btn"
+              onClick={() => setShowSettings(true)}
+              title="Settings"
+            >
+              ⚙
+            </button>
+          </div>
         </div>
 
         {/* Messages */}
@@ -306,6 +383,16 @@ export default function Home() {
           </div>
         </div>
       </main>
+
+      {/* Settings Modal */}
+      <Settings
+        isOpen={showSettings}
+        onClose={() => setShowSettings(false)}
+        currentProvider={currentProvider}
+        onProviderChange={handleProviderChange}
+        apiKeys={apiKeys}
+        onApiKeyChange={handleApiKeyChange}
+      />
     </div>
   );
 }

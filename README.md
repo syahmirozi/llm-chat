@@ -1,6 +1,6 @@
-# Synapse — LLM Chat Interface
+# Synapse — Multi-Provider LLM Chat Interface
 
-A streaming chat application built with **FastAPI** + **Anthropic Claude** + **SQLite**, featuring real-time token streaming via Server-Sent Events (SSE).
+A streaming chat application built with **FastAPI** + **Multiple LLM Providers** + **SQLite**, featuring real-time token streaming via Server-Sent Events (SSE).
 
 ---
 
@@ -9,7 +9,7 @@ A streaming chat application built with **FastAPI** + **Anthropic Claude** + **S
 ```
 ┌────────────────────┐        SSE stream         ┌──────────────────────┐
 │   React Frontend   │ ◄──────────────────────── │   FastAPI Backend    │
-│  (CDN / nginx:80)  │   POST /chat              │   (uvicorn:8000)     │
+│  (Next.js:3000)    │   POST /chat              │   (uvicorn:8000)     │
 └────────────────────┘   GET  /sessions           └──────────┬───────────┘
                          GET  /sessions/{id}                 │
                          DELETE /sessions/{id}               │ SQLAlchemy ORM
@@ -20,7 +20,10 @@ A streaming chat application built with **FastAPI** + **Anthropic Claude** + **S
                                                     │  messages table  │
                                                     └─────────────────┘
                                                              │
-                                                    Anthropic Claude API
+                                      ┌────────────┼────────────┐
+                                      │            │            │
+                                 OpenRouter    OpenAI     Anthropic
+                                   Claude       GPT-4       Claude
 ```
 
 ### Key Design Decisions
@@ -30,24 +33,34 @@ A streaming chat application built with **FastAPI** + **Anthropic Claude** + **S
 | **SSE over WebSockets** | SSE is unidirectional (server→client), simpler, works over plain HTTP/1.1, and is ideal for LLM token streaming. WebSockets add unnecessary bidirectional complexity. |
 | **SQLite** | Zero-config, file-based, perfect for a single-node demo. Swap to PostgreSQL by changing `DATABASE_URL`. |
 | **Session = conversation thread** | One session holds N messages. Full history is replayed to the LLM on every request, giving it memory. |
-| **Frontend as single HTML** | No build step, works offline from disk, easy to containerise. |
+| **Multi-provider support** | Frontend sends API keys and provider selection via headers, allowing users to choose their preferred LLM provider. |
+| **Next.js Frontend** | Modern React framework with TypeScript, better maintainability than single HTML file. |
+
+---
+
+## Supported Providers
+
+| Provider | Models | API Key Format | Notes |
+|---|---|---|---|
+| **OpenRouter** (Default) | Claude 3.5 Sonnet, GPT-4, Llama 3.1 | `sk-or-v1-...` | Access to multiple models through single API |
+| **OpenAI** | GPT-4, GPT-3.5 Turbo | `sk-...` | Direct OpenAI API access |
+| **Anthropic** | Claude 3.5 Sonnet, Claude 3 Haiku | `sk-ant-...` | Direct Anthropic API access |
 
 ---
 
 ## Streaming Flow (SSE)
 
 ```
-Client                          FastAPI                        Anthropic
+Client                          FastAPI                        LLM Provider
   │                               │                               │
   │──── POST /chat ──────────────►│                               │
-  │                               │── messages.stream() ─────────►│
+  │   X-API-Key: <key>           │── stream from selected ──────►│
+  │   X-Provider: openrouter     │     provider                  │
   │◄── data: {type:"session"} ────│                               │
   │◄── data: {type:"token"} ──────│◄── token ─────────────────────│
   │◄── data: {type:"token"} ──────│◄── token ─────────────────────│
   │         ...                   │         ...                   │
   │◄── data: {type:"done"} ───────│  (persist assistant reply)    │
-```
-
 Each `data:` line is a JSON object. The client concatenates `token` payloads into the streaming bubble in real time.
 
 ---
@@ -61,23 +74,25 @@ Each `data:` line is a JSON object. The client concatenates `token` payloads int
 cd backend
 pip install -r requirements.txt
 
-# 2. Set API key
-export ANTHROPIC_API_KEY=sk-ant-...
-
-# 3. Start server
+# 2. Start server (no API key needed - provided by frontend)
 uvicorn main:app --reload --port 8000
 
-# 4. Open frontend
-open ../frontend/index.html
+# 3. Install frontend deps
+cd ../frontend-ui
+npm install
+
+# 4. Start frontend
+npm run dev
+
+# Visit:
+#   Frontend → http://localhost:3000
+#   API docs  → http://localhost:8000/docs
 ```
 
-### With Docker Compose (recommended)
+### With Docker Compose
 
 ```bash
-# Create .env file
-echo "ANTHROPIC_API_KEY=sk-ant-..." > .env
-
-# Build & run
+# Build & run all services
 docker compose up --build
 
 # Visit:
@@ -90,13 +105,18 @@ docker compose up --build
 ## API Reference
 
 ### `POST /chat`
-Streams LLM response token by token.
+Streams LLM response token by token from the selected provider.
+
+**Headers:**
+- `X-API-Key`: Your API key for the selected provider
+- `X-Provider`: Provider name (`openai`, `openrouter`, or `anthropic`)
 
 **Request body:**
 ```json
 {
   "session_id": "uuid-optional",   // omit to start a new session
-  "message": "Hello, how are you?"
+  "message": "Hello, how are you?",
+  "provider": "openrouter"         // fallback if header not provided
 }
 ```
 
